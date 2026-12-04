@@ -257,6 +257,29 @@ test('reports are found where they were written, and loaded once', () => {
   q.forgetLoaded();
 });
 
+test('a report behind a linked folder is found once, under the path that was searched', () => {
+  // A workspace that links a tenant's folder in from elsewhere: the search must follow the link, and
+  // a second root on the link's target must not turn the one report into two.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ppgraph-linked-'));
+  const elsewhere = path.join(home, 'elsewhere');
+  const dir = path.join(elsewhere, 'contoso', 'env-1', 'graph');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'graph.json'), JSON.stringify(graph));
+  fs.mkdirSync(path.join(home, 'src'));
+  // 'junction' needs no privilege on Windows and is ignored elsewhere.
+  fs.symlinkSync(path.join(elsewhere, 'contoso'), path.join(home, 'src', 'contoso'), 'junction');
+
+  const locations = q.locationsFrom({
+    reports: path.join(home, 'src', '{tenant}', '{environment}', 'graph'),
+    roots: [elsewhere],
+  });
+  const listed = q.listReports(locations);
+  assert.equal(listed.length, 1);
+  assert.ok(listed[0].dir.endsWith('/src/contoso/env-1/graph'), listed[0].dir);
+  fs.rmSync(home, { recursive: true, force: true });
+  q.forgetLoaded();
+});
+
 test('a hint that ends on a whole path segment beats one that is merely contained', () => {
   // "…/graph" is a substring of "…/graph-sales" too: a plain contains-match makes the obvious
   // hint ambiguous and refuses to answer.

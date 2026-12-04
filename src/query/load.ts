@@ -22,12 +22,16 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
-/** How deep under a root a report may sit. `src/<tenant>/<environment>/graph` is four. */
+/**
+ * How deep under a root a report may sit. `src/<tenant>/<environment>/graph` is four. Also what ends
+ * a walk round a linked cycle, so keep it small.
+ */
 const MAX_DEPTH = 5;
 
 /** Every directory under the roots that holds a `graph.json`, sorted so answers are stable. */
 export function findReportDirs(roots: readonly string[]): string[] {
   const found: string[] = [];
+  // Keyed on the real path: a report reached both through a link and directly is still one report.
   const seen = new Set<string>();
 
   const walk = (dir: string, depth: number): void => {
@@ -36,11 +40,15 @@ export function findReportDirs(roots: readonly string[]): string[] {
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     if (entries.some((entry) => entry.isFile() && entry.name === 'graph.json')) {
       // No return: a root may be a report itself and still have siblings below it.
-      if (!seen.has(dir)) { seen.add(dir); found.push(dir); }
+      // Listed under the path it was found by, the one the user configured, not the link's target.
+      const real = fs.realpathSync(dir);
+      if (!seen.has(real)) { seen.add(real); found.push(dir); }
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
-      walk(path.join(dir, entry.name), depth + 1);
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      // A linked folder counts: a workspace may link a tenant's folder in from somewhere else. A link
+      // to a file or to nothing fails in readdirSync above and is skipped there.
+      if (entry.isDirectory() || entry.isSymbolicLink()) walk(path.join(dir, entry.name), depth + 1);
     }
   };
 
