@@ -1,0 +1,20 @@
+{
+  "name": "ppgraph",
+  "version": "0.5.0",
+  "description": "What triggers what in a Power Platform environment: the ppgraph MCP server, pinned to this version, and the skill that says when to ask it, when a report is out of date and how to build one.",
+  "author": {
+    "name": "Ayax0",
+    "url": "https://github.com/Ayax0"
+  },
+  "homepage": "https://github.com/Ayax0/ppgraph#readme",
+  "repository": "https://github.com/Ayax0/ppgraph",
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "power-platform",
+    "power-automate",
+    "power-apps",
+    "sharepoint",
+    "dataverse",
+    "mcp"
+  ]
+}

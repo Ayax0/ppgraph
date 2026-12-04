@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ppgraph": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "ppgraph@0.5.0", "mcp"]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "ppgraph",
+  "description": "The ppgraph plugin for Claude Code: the dependency graph of a Power Platform environment.",
+  "owner": {
+    "name": "Ayax0",
+    "url": "https://github.com/Ayax0"
+  },
+  "plugins": [
+    {
+      "name": "ppgraph",
+      "source": "./plugin",
+      "description": "What triggers what in a Power Platform environment: the ppgraph MCP server and the skill that says when to ask it."
+    }
+  ]
+}

@@ -61,7 +61,21 @@ Add this to your agent's MCP configuration (`.mcp.json`, `claude_desktop_config.
 }
 ```
 
-Your agent can now ask questions instead of reading files:
+### As a Claude Code plugin
+
+The plugin brings the MCP server and a skill that tells Claude when to ask it, when a report is out
+of date and how to build one:
+
+```bash
+claude plugin marketplace add Ayax0/ppgraph
+claude plugin install ppgraph@ppgraph
+```
+
+Reports then land in `<user data dir>/ppgraph/reports/{tenant}/{environment}`; set
+`PPGRAPH_REPORTS` to an absolute template to put them elsewhere. Use the plugin or your own
+`.mcp.json` entry, not both: each starts its own server.
+
+With the MCP server or the plugin, your agent can now ask questions instead of reading files:
 
 > *"What happens if I write to the Orders list?"*
 > *"Which flows have no caller?"*

@@ -7,6 +7,16 @@ pnpm workspace: the root package is the published CLI; `viewer/` is a private pa
 output is copied into `dist/viewer/` and filled with data by `src/render/html.ts`. Viewer
 dependencies never reach the published package.
 
+The repo is also a Claude Code marketplace (`.claude-plugin/marketplace.json`) with one plugin,
+`plugin/`: the MCP server started through `npx` and pinned to this release, plus the
+`environment-graph` skill — how an agent uses the graph (when to ask, when a report is stale, how to
+build one, how to hand it to a person). The skill stays generic: no customer, workspace or brand.
+What the server's instructions and tool descriptions already say does not go into the skill.
+
+**A release bumps three versions**: `package.json`, `plugin/.claude-plugin/plugin.json` and the
+`ppgraph@<version>` pin in `plugin/.mcp.json` (`test/plugin.test.mjs` checks it). Publish to npm
+before pushing the release commit, or plugin users start a server version that does not exist yet.
+
 ## Commands
 
 | Where      | Command                           | What                                              |
