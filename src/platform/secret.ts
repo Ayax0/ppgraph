@@ -50,8 +50,13 @@ interface KeyringEntry {
 
 type KeyringModule = { Entry: new (service: string, account: string) => KeyringEntry };
 
-const entries = new Map<string, KeyringEntry | null>();
-const keys = new Map<string, Buffer | null>();
+/**
+ * Only keys read back from the keystore. A miss is never remembered: a keyring that was locked a
+ * minute ago may be open now, and a long-running MCP server must notice without a restart.
+ */
+const keys = new Map<string, Buffer>();
+
+let binding: KeyringModule | undefined;
 
 /**
  * Loaded lazily and optionally: the package ships prebuilt binaries per platform, so an
@@ -63,50 +68,71 @@ const keys = new Map<string, Buffer | null>();
  * functions and rewriting every caller of them.
  */
 function keyring(account: string): KeyringEntry | null {
-  const cached = entries.get(account);
-  if (cached !== undefined) return cached;
-  let entry: KeyringEntry | null;
+  // The no-keystore path is the one that runs on CI and headless Linux, where it cannot be
+  // exercised from a machine that has one. This makes it reachable — and doubles as the opt-out
+  // for anyone who would rather not have a credential in their keystore at all.
+  if (process.env[NO_KEYSTORE_ENV] === '1') return null;
   try {
-    // The no-keystore path is the one that runs on CI and headless Linux, where it cannot be
-    // exercised from a machine that has one. This makes it reachable — and doubles as the opt-out
-    // for anyone who would rather not have a credential in their keystore at all.
-    if (process.env[NO_KEYSTORE_ENV] === '1') throw new Error('keystore disabled');
-    const mod = createRequire(import.meta.url)('@napi-rs/keyring') as KeyringModule;
-    entry = new mod.Entry(SERVICE, account);
+    binding ??= createRequire(import.meta.url)('@napi-rs/keyring') as KeyringModule;
+    return new binding.Entry(SERVICE, account);
   } catch {
-    entry = null;
+    return null;
   }
-  entries.set(account, entry);
-  return entry;
 }
 
 /**
- * The key for this user on this machine, created on first use.
- *
- * `null` means no keystore is reachable — no desktop session on Linux, an unsupported platform, a
- * locked keychain. Callers decide what that means; this never invents a weaker key, because a key
- * derived from machine identifiers would be re-derivable by anyone holding the file.
+ * The token store cannot be opened or saved right now, and nothing was changed: no keystore
+ * answered (none on this host, or it is locked), or the disk refused. Not the same as "no sign-in":
+ * that one is answered by signing in, this one by unlocking the keyring.
  */
-export function storeKey(scope: string): Buffer | null {
+export class StoreUnusable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StoreUnusable';
+  }
+}
+
+const NO_KEYSTORE = 'no OS keystore answered (none on this host, or it is locked)';
+
+/** One keystore call. No keystore, a locked one, a service that went away: all the same answer. */
+function withKeyring<T>(account: string, call: (entry: KeyringEntry) => T): T {
+  const entry = keyring(account);
+  try {
+    if (entry) return call(entry);
+  } catch { /* falls through to the one error a caller can act on */ }
+  throw new StoreUnusable(NO_KEYSTORE);
+}
+
+/**
+ * The key this store is sealed with, as the keystore holds it; `undefined` when it holds none.
+ * Never creates one: a reader that missed the key and minted a new one would replace it, and lock
+ * every process out of the store.
+ *
+ * `fresh` asks the keystore again instead of trusting the copy in memory: another process may have
+ * signed out of everything, which drops the key, and started over with a new one.
+ */
+export function storeKey(scope: string, fresh = false): Buffer | undefined {
   const account = accountFor(scope);
   const cached = keys.get(account);
-  if (cached !== undefined) return cached;
-  const remember = (key: Buffer | null): Buffer | null => (keys.set(account, key), key);
+  if (cached && !fresh) return cached;
 
-  const entry = keyring(account);
-  if (!entry) return remember(null);
-  try {
-    const existing = entry.getPassword();
-    if (existing) {
-      const key = Buffer.from(existing, 'base64');
-      if (key.length === 32) return remember(key);
-    }
-    const created = randomBytes(32);
-    entry.setPassword(created.toString('base64'));
-    return remember(created);
-  } catch {
-    return remember(null);
-  }
+  const key = Buffer.from(withKeyring(account, (entry) => entry.getPassword()) ?? '', 'base64');
+  if (key.length !== 32) return undefined;
+  keys.set(account, key);
+  return key;
+}
+
+/**
+ * A new key, for a write to a store that has none. Never one derived from machine identifiers: that
+ * would be re-derivable by anyone holding the file.
+ *
+ * Not cached: the next read has to get it back from the keystore, so a keystore that accepted it
+ * but did not keep it shows up as a store that does not open, not as a key only this process had.
+ */
+export function createStoreKey(scope: string): Buffer {
+  const key = randomBytes(32);
+  withKeyring(accountFor(scope), (entry) => entry.setPassword(key.toString('base64')));
+  return key;
 }
 
 /** Forget the key, so the next store write starts a fresh one. Part of signing out completely. */

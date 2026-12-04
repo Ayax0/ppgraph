@@ -51,7 +51,7 @@
     "start": "node dist/bin.js",
     "dev": "node --experimental-strip-types --disable-warning=ExperimentalWarning --import ./scripts/dev-loader.mjs src/bin.ts",
     "prepack": "pnpm run clean && pnpm run build",
-    "test": "pnpm run build && node --test \"test/**/*.test.mjs\""
+    "test": "pnpm run build && node --test --test-concurrency=1 \"test/**/*.test.mjs\""
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

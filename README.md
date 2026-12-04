@@ -229,9 +229,79 @@ isolation.
 written at all, and you sign in again next run. A refresh token is long-lived and works from
 anywhere, so leaving one in the clear is the worse trade. Set
 `PPGRAPH_ALLOW_PLAINTEXT_TOKENS=1` to accept that trade knowingly, or `PPGRAPH_NO_KEYSTORE=1` to
-ignore the keystore even where there is one.
+ignore the keystore even where there is one. A store that is already there is left as it is: a
+locked keyring costs this run its saved sign-in, never the file.
 
-`--logout` removes the stored sign-in; when nothing is left, the key is deleted too.
+`--logout` removes the stored sign-in; when nothing is left, the key is deleted too. When the store
+cannot be opened (a locked keyring), it fails instead of reporting a sign-out it did not make.
+
+### Signing in from somewhere else
+
+A sign-in broker — a tool that signs in once per client and hands the result to the tools that need
+it — gives ppgraph its sign-in through `ppgraph auth`. These commands are the contract;
+`tokens.json` and its format stay private to ppgraph. A refresh token is only ever read from stdin and
+never appears in any output.
+
+```sh
+ppgraph auth import < sign-in.json
+ppgraph auth status --tenant <id|domain> --client-id <guid> [--refresh [--resource <url>]]
+ppgraph auth remove --tenant <id|domain> --client-id <guid> [--oid <guid>]
+```
+
+**`import`** reads one JSON object from stdin and stores it exactly as a sign-in made by ppgraph
+itself: one entry per client, tenant and user, which replaces an earlier one and keeps its aliases.
+Other entries stay. No network, no browser. It exits 0 only once the entry reads back from disk.
+
+```json
+{
+  "tenantId": "<guid>",
+  "aliases": ["contoso.onmicrosoft.com"],
+  "clientId": "<guid>",
+  "oid": "<guid>",
+  "upn": "maker@contoso.onmicrosoft.com",
+  "refreshToken": "<refresh token>"
+}
+```
+
+`aliases` is optional: the other names `--tenant` may be given as. Unknown fields are refused. The
+clients ppgraph signs in with are `04b07795-8ddb-461a-bbee-02f9e1bf7b46` (Azure CLI) and
+`9bc3ab49-b65d-410a-85ad-de819febfddc` (SharePoint Online Management Shell), or whatever
+`--client-id` and `--sharepoint-client-id` name.
+
+**`status`** prints what is stored for one tenant and client, never the token:
+
+```json
+{
+  "signedIn": true,
+  "tenantId": "<guid>",
+  "clientId": "<guid>",
+  "oid": "<guid>",
+  "upn": "maker@contoso.onmicrosoft.com",
+  "obtainedAt": "2026-12-04T09:30:00.000Z"
+}
+```
+
+Without a stored sign-in it prints `{ "signedIn": false }`. It reads the store and nothing else,
+unless `--refresh` is given: then it redeems the refresh token once, silently, as a run would, and
+adds `"refresh": { "ok": true, "resource": "…" }` or `{ "ok": false, "error": "…", "resource": "…" }`.
+Only `invalid_grant` removes the stored token; a network error, a throttle or an outage keeps it.
+`--resource` defaults to Power Automate for the Azure CLI client; every other client needs it, a
+SharePoint one its host (`https://contoso.sharepoint.com`).
+
+**`remove`** removes the entries for that tenant and client, or for one user of it with `--oid`, and
+prints them as `{ "removed": [ … ] }`. Nothing to remove is not an error. `--logout` still removes a
+tenant for both clients at once.
+
+| Exit code | |
+|---|---|
+| `0` | done; for `status`, signed in (and with `--refresh`, the refresh worked) |
+| `1` | failed: bad arguments or input, or with `--refresh` a failure that kept the sign-in |
+| `2` | `status`: not signed in, or `--refresh` was refused with `invalid_grant` and the sign-in removed |
+| `3` | the token store cannot be used right now — usually a locked keyring; retry once it is unlocked. Nothing was changed, unless an import was written but did not read back (the keystore did not keep its key) |
+
+Errors go to stderr as one line. Set `PPGRAPH_NO_INTERACTIVE_SIGN_IN=1` where the broker owns
+signing in: the CLI and the MCP server then never open a browser or start a device code, and a
+missing sign-in fails with a pointer to the sign-in page instead.
 
 ---
 
@@ -242,6 +312,7 @@ ignore the keystore even where there is one.
 | `PPGRAPH_HOME` | where tokens and default report locations live |
 | `PPGRAPH_REPORTS` | the report template, same as `--reports` |
 | `PPGRAPH_NO_BROWSER` | never open a browser; the device-code sign-in still works |
+| `PPGRAPH_NO_INTERACTIVE_SIGN_IN` | never sign in interactively — no browser, no device code; for a [sign-in broker](#signing-in-from-somewhere-else) |
 | `PPGRAPH_ALLOW_PLAINTEXT_TOKENS` | store tokens unencrypted where no OS keystore is available |
 | `PPGRAPH_NO_KEYSTORE` | ignore the OS keystore, as if this host had none |
 

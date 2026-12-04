@@ -9,7 +9,7 @@ export { listEnvironments, resolveDiscovered } from './platform/environments.js'
 export { resolveRun, WELL_KNOWN_PNP_CLIENT_ID } from './config/resolve.js';
 export { parseFlow, parseAppReferences, prettyCondition, connectorLabel, normalizeSite } from './platform/parse.js';
 export { apiGet, apiGetAll, ApiError, RESOURCE } from './platform/http.js';
-export { ensureLogin, getToken, tokenError, forgetTokens, configureAuth, CLIENT } from './platform/auth.js';
+export { ensureLogin, getToken, tokenError, forgetTokens, configureAuth, CLIENT, StoreUnusable } from './platform/auth.js';
 export { buildReport, displayPath } from './report.js';
 export type { BuiltReport, ReportHooks, ReportOptions, ReportSummary } from './report.js';
 // The query layer: the same answers the MCP server gives, without a protocol in between.

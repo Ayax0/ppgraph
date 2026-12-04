@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-const { seal, unseal, storeKey, dropStoreKey, plaintextAllowed, PLAINTEXT_ENV, NO_KEYSTORE_ENV } =
+const { seal, unseal, storeKey, createStoreKey, dropStoreKey, plaintextAllowed, PLAINTEXT_ENV, NO_KEYSTORE_ENV } =
   await import('../dist/platform/secret.js');
 
 const KEY = randomBytes(32);
@@ -19,9 +19,14 @@ const KEY = randomBytes(32);
 const scope = () => path.join(os.tmpdir(), `ppgraph-test-${randomBytes(8).toString('hex')}`, 'tokens.json');
 
 /** Whether this host has a keystore at all — headless Linux and CI do not, and must still pass. */
-const probe = scope();
-const HAS_KEYSTORE = storeKey(probe) !== null;
-dropStoreKey(probe);
+const HAS_KEYSTORE = (() => {
+  try {
+    storeKey(scope());
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 test('sealing round-trips, and the ciphertext does not carry the plaintext', () => {
   const secret = JSON.stringify({ accounts: [{ refreshToken: `rt.${'x'.repeat(1400)}` }] });
@@ -49,14 +54,18 @@ test('tampering is refused rather than half-decrypted', () => {
   assert.equal(unseal({ ...sealed, iv: Buffer.alloc(12).toString('base64') }, KEY), null);
 });
 
-test('a key is created once, returned unchanged, and gone once dropped', { skip: !HAS_KEYSTORE }, () => {
+// A reader that minted a key whenever it missed one would replace the real key, and lock every
+// process out of the store. Only a write creates one.
+test('a key is created only when asked, read back unchanged, and gone once dropped', { skip: !HAS_KEYSTORE }, () => {
   const s = scope();
   try {
-    const first = storeKey(s);
+    assert.equal(storeKey(s), undefined, 'reading creates nothing');
+    assert.equal(storeKey(s), undefined, 'not even on the second read');
+    const first = createStoreKey(s);
     assert.equal(first.length, 32);
     assert.equal(Buffer.compare(storeKey(s), first), 0);
     dropStoreKey(s);
-    assert.notEqual(Buffer.compare(storeKey(s), first), 0, 'a dropped key must not come back');
+    assert.equal(storeKey(s, true), undefined, 'a dropped key must not come back');
   } finally {
     dropStoreKey(s);
   }
@@ -68,7 +77,7 @@ test('one file spelled differently is still one key', { skip: !HAS_KEYSTORE }, (
   const dir = path.join(os.tmpdir(), `ppgraph-test-${randomBytes(8).toString('hex')}`);
   const canonical = path.join(dir, 'tokens.json');
   try {
-    const key = storeKey(canonical);
+    const key = createStoreKey(canonical);
     for (const spelling of [
       canonical.split(path.sep).join('/'),
       path.join(dir, '.', 'tokens.json'),
@@ -86,7 +95,8 @@ test('two store locations get two keys', { skip: !HAS_KEYSTORE }, () => {
   const a = scope();
   const b = scope();
   try {
-    assert.notEqual(Buffer.compare(storeKey(a), storeKey(b)), 0);
+    createStoreKey(a);
+    assert.equal(storeKey(b), undefined);
   } finally {
     dropStoreKey(a);
     dropStoreKey(b);
@@ -178,7 +188,7 @@ test('signing out of everything takes the key with it', { skip: !HAS_KEYSTORE },
     touch();
     auth.forgetTokens();
     assert.equal(fs.existsSync(file), false);
-    assert.equal(storeKey(file) === null, false, 'a fresh key may be minted, but it must be a new one');
+    assert.equal(storeKey(file, true), undefined, 'the key left the keystore with the file');
   });
 });
 
@@ -194,12 +204,12 @@ function withoutKeystore(run) {
   }
 }
 
-test('without a keystore, nothing is persisted — a sign-in is cheaper than a leaked token', () => {
+test('without a keystore, nothing is written in the clear — and nothing is thrown away', () => {
   withoutKeystore(() => withHome((file) => {
-    assert.equal(storeKey(file), null);
+    assert.throws(() => storeKey(file), { name: 'StoreUnusable' });
     fs.writeFileSync(file, JSON.stringify(V1));
-    touch();
-    assert.equal(fs.existsSync(file), false, 'the store must be removed, not left behind unsealed');
+    assert.throws(touch, { name: 'StoreUnusable' }, 'a write it cannot make is reported, not swallowed');
+    assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(V1), 'left as it was: neither rewritten nor removed');
   }));
 });
 

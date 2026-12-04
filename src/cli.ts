@@ -9,6 +9,7 @@ import path from 'node:path';
 import { listEnvironments } from './platform/environments.js';
 import { resolveRun } from './config/resolve.js';
 import { configureAuth, forgetTokens } from './platform/auth.js';
+import { runAuth } from './auth-command.js';
 import { buildReport, displayPath } from './report.js';
 import { COLLECTOR_KEYS } from './types.js';
 import { DEFAULT_LOCALE, LOCALES, isLocale } from './i18n/index.js';
@@ -86,6 +87,9 @@ AS AN MCP SERVER            ppgraph mcp [--reports <template>] [--root <path>] [
   Speaks MCP over stdin/stdout so an agent can query a report instead of reading it. --reports is
   where a build lands, with the placeholders {label} {tenant} {environment}; without it, reports go
   under the user's data directory. --root adds further places to look. See the README.
+
+FOR A SIGN-IN BROKER        ppgraph auth import | status | remove
+  Hand ppgraph a sign-in made elsewhere, check it, take it back. See ppgraph auth --help.
 `;
 
 interface Options {
@@ -197,6 +201,10 @@ export async function runCli(argv: readonly string[]): Promise<void> {
   if (argv[0] === 'mcp') {
     const { runMcp } = await import('./mcp/server.js');
     await runMcp(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'auth') {
+    process.exitCode = await runAuth(argv.slice(1));
     return;
   }
 

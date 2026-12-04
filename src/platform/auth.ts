@@ -11,7 +11,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataHome } from './home.js';
-import { dropStoreKey, plaintextAllowed, PLAINTEXT_ENV, seal, storeKey, unseal, type Sealed } from './secret.js';
+import {
+  createStoreKey, dropStoreKey, plaintextAllowed, PLAINTEXT_ENV, seal, storeKey, StoreUnusable, unseal, type Sealed,
+} from './secret.js';
 import http from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { openExternal } from '../ui/open.js';
@@ -64,6 +66,12 @@ interface Settings {
   notice(message: string): void;
 }
 
+/**
+ * Set where a sign-in broker owns signing in: a missing sign-in then fails with a pointer to the
+ * broker, instead of a browser or a device code nobody is there to answer.
+ */
+export const NO_INTERACTIVE_ENV = 'PPGRAPH_NO_INTERACTIVE_SIGN_IN';
+
 const settings: Settings = {
   clients: { primary: CLIENT.primary, sharePoint: CLIENT.sharePoint },
   silentSharePoint: false,
@@ -111,96 +119,324 @@ interface TokenFile {
 /** What is actually on disk. v1 was the accounts in the clear; v2 seals them with the store key. */
 type StoredFile = TokenFile | ({ version: 2 } & Sealed);
 
+/** What the `auth` commands report about a sign-in: everything but the secret and the aliases. */
+export type SignIn = Pick<StoredAccount, 'tenantId' | 'clientId' | 'oid' | 'upn' | 'obtainedAt'>;
+
+export { StoreUnusable };
+
 const storeDir = dataHome;
 const storeFile = (): string => path.join(storeDir(), 'tokens.json');
+const emptyStore = (): TokenFile => ({ version: 1, accounts: [] });
 
 const isAccounts = (value: unknown): value is TokenFile =>
   (value as TokenFile)?.version === 1 && Array.isArray((value as TokenFile).accounts);
 
+const hasCode = (error: unknown, code: string): boolean =>
+  error instanceof Error && 'code' in error && error.code === code;
+
 /**
- * A damaged file is treated exactly as a missing one: sign in again and overwrite. Never crash.
+ * The store as it is on disk, or StoreUnusable.
  *
- * A v1 file still reads, so upgrading does not sign anyone out — the next write seals it. A v2
- * file whose key has gone (keystore cleared, or the file copied to another machine) is unreadable
- * by design, and that reads as "missing" too: one sign-in, not an error to explain.
+ * A damaged file is treated exactly as a missing one: sign in again and overwrite. A v1 file still
+ * reads, so upgrading does not sign anyone out — the next write seals it. A v2 file whose key has
+ * gone (keystore cleared, or the file copied to another machine) is unreadable by design, and that
+ * reads as "missing" too: one sign-in, not an error to explain.
+ *
+ * A v2 file while NO keystore answers is different: the key may be one unlock away, so the file is
+ * neither empty nor something to write over.
  */
+function openStore(): TokenFile {
+  const file = storeFile();
+  let parsed: StoredFile;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as StoredFile;
+  } catch (error) {
+    if (error instanceof SyntaxError || hasCode(error, 'ENOENT')) return emptyStore();
+    throw new StoreUnusable(`cannot read ${file}: ${describe(error)}`);
+  }
+  if (isAccounts(parsed)) return parsed;
+  if (parsed?.version !== 2) return emptyStore();
+
+  // The key in memory first, then the keystore's: another process may have signed out of
+  // everything and started the store over with a new key.
+  for (const fresh of [false, true]) {
+    const key = storeKey(file, fresh);
+    if (!key) return emptyStore();
+    const opened = unseal(parsed, key);
+    const inner: unknown = opened ? JSON.parse(opened) : null;
+    if (isAccounts(inner)) return inner;
+  }
+  return emptyStore();
+}
+
+/** For the paths that end in a sign-in anyway: a store that cannot be opened reads as an empty one. */
 function readStore(): TokenFile {
   try {
-    const parsed = JSON.parse(fs.readFileSync(storeFile(), 'utf8')) as StoredFile;
-    if (isAccounts(parsed)) return parsed;
-    if (parsed?.version === 2) {
-      const key = storeKey(storeFile());
-      const opened = key ? unseal(parsed, key) : null;
-      const inner = opened ? (JSON.parse(opened) as TokenFile) : null;
-      if (isAccounts(inner)) return inner;
-    }
-  } catch { /* missing, unreadable, or sealed with a key we no longer hold */ }
-  return { version: 1, accounts: [] };
+    return openStore();
+  } catch {
+    return emptyStore();
+  }
 }
 
 /**
- * Read-modify-write immediately before saving, so two runs at once merge instead of clobbering,
- * and tmp+rename so a killed process never leaves half a file behind.
+ * Read-modify-write under a lock, so two writers at once merge instead of one losing the other's
+ * entry — a broker importing both clients together, an import while the MCP server rotates a token.
+ * tmp+rename so a killed process never leaves half a file behind. Throws StoreUnusable, and then
+ * the file is exactly as it was.
  *
  * **Encrypted, or not written at all.** Where no keystore answers — a Linux host with no desktop
  * session, CI, an unsupported platform — persisting would leave a refresh token in the clear, and
  * a refresh token is portable in a way an access token is not. So the default is to keep nothing
  * and sign in again next run; `PPGRAPH_ALLOW_PLAINTEXT_TOKENS=1` is the informed way back.
  *
+ * Nothing is deleted for want of a key, either: a sealed file is useless without one, and a locked
+ * keyring must not cost every tenant its sign-in. The next write that has a key replaces it.
+ *
+ * An empty store is removed, and its key with it, rather than leaving a credential behind in the
+ * OS keystore for a file that no longer exists.
+ *
  * `mode: 0o600` still applies either way: honoured on POSIX, a no-op on Windows, where the
  * protection is that `%LOCALAPPDATA%` is ACL'd to the user.
  */
 function writeStore(change: (file: TokenFile) => void): void {
-  try {
-    const file = readStore();
+  exclusively(() => {
+    const file = openStore();
     change(file);
-
-    const key = storeKey(storeFile());
-    if (!key && !plaintextAllowed()) {
-      // Keep nothing rather than something misleading: a stale sealed file would keep failing to open.
-      fs.rmSync(storeFile(), { force: true });
-      warnUnprotected();
-      return;
-    }
-    const body: StoredFile = key ? { version: 2, ...seal(JSON.stringify(file), key) } : file;
-
-    fs.mkdirSync(storeDir(), { recursive: true });
     const target = storeFile();
+    const empty = file.accounts.length === 0;
+    const key = empty ? undefined : sealingKey(target);
+
     const tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(tmp, target);
-  } catch { /* a token that cannot be saved only costs the next run a sign-in */ }
+    try {
+      if (empty) {
+        fs.rmSync(target, { force: true });
+      } else {
+        const body: StoredFile = key ? { version: 2, ...seal(JSON.stringify(file), key) } : file;
+        fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+        fs.renameSync(tmp, target);
+      }
+    } catch (error) {
+      fs.rmSync(tmp, { force: true });
+      throw new StoreUnusable(`cannot write ${target}: ${describe(error)}`);
+    }
+    if (empty) dropStoreKey(target);
+  });
 }
 
-let warnedUnprotected = false;
-function warnUnprotected(): void {
-  if (warnedUnprotected) return;
-  warnedUnprotected = true;
-  settings.notice(
-    'No OS keystore on this host, so the sign-in was not saved — expect to sign in again next run. '
-    + `Set ${PLAINTEXT_ENV}=1 to store it unencrypted instead.`,
-  );
+/**
+ * The keystore's key, asked fresh — sealing with one another process has since dropped would leave
+ * a file nobody can open — or a new one. Only a write ever creates a key. `undefined` means
+ * plaintext, and only where it was asked for.
+ */
+function sealingKey(target: string): Buffer | undefined {
+  try {
+    return storeKey(target, true) ?? createStoreKey(target);
+  } catch (error) {
+    if (plaintextAllowed()) return undefined;
+    throw new StoreUnusable(`${describe(error)}, so the sign-in cannot be stored encrypted.`
+      + ` Set ${PLAINTEXT_ENV}=1 to store it unencrypted instead`);
+  }
 }
 
-/** `--logout`. Returns what it removed so the CLI can say something true. */
+const LOCK_WAIT = 15_000;
+/** Longer than any write takes, so a lock this old was left by a process that died holding it. */
+const LOCK_STALE = 10_000;
+
+/** One writer at a time across processes. Synchronous, like the store it guards. */
+function exclusively(work: () => void): void {
+  const lock = `${storeFile()}.lock`;
+  const until = Date.now() + LOCK_WAIT;
+  for (;;) {
+    try {
+      fs.mkdirSync(storeDir(), { recursive: true });
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      break;
+    } catch (error) {
+      if (!hasCode(error, 'EEXIST')) throw new StoreUnusable(`cannot lock ${lock}: ${describe(error)}`);
+      const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+      if (age > LOCK_STALE) fs.rmSync(lock, { force: true });
+      else if (Date.now() > until) throw new StoreUnusable(`another ppgraph process holds ${lock}`);
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try {
+    work();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+/**
+ * Why the store cannot be read, if it cannot. Signing in again cannot fix a locked keyring, so a
+ * run that may not sign in names this instead of a missing sign-in.
+ */
+function storeProblem(): string | undefined {
+  try {
+    openStore();
+    return undefined;
+  } catch (error) {
+    return describe(error);
+  }
+}
+
+/** The sign-in path: a store that cannot be updated costs the next run a sign-in, never this run. */
+function saveQuietly(change: (file: TokenFile) => void): void {
+  try {
+    writeStore(change);
+  } catch (error) {
+    warnUnsaved(describe(error));
+  }
+}
+
+let warnedUnsaved = false;
+function warnUnsaved(reason: string): void {
+  if (warnedUnsaved) return;
+  warnedUnsaved = true;
+  settings.notice(`The stored sign-in was not updated: ${reason}. Expect to sign in again next run.`);
+}
+
+const sameId = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** One entry per client, tenant and user. */
+const sameAccount = (a: StoredAccount, b: StoredAccount): boolean =>
+  sameId(a.clientId, b.clientId) && sameId(a.tenantId, b.tenantId) && sameId(a.oid, b.oid);
+
+/** A tenant is found by its GUID or by any `--tenant` spelling that resolved to it before. */
+function onTenant(account: StoredAccount, tenant: string): boolean {
+  const wanted = tenant.toLowerCase();
+  return account.tenantId.toLowerCase() === wanted || account.aliases.includes(wanted);
+}
+
+interface Query {
+  clientId: string;
+  tenant?: string;
+  oid?: string;
+}
+
+/** What the `auth` commands name: one client in one tenant, and with `oid` one user of it. */
+type Target = Query & { tenant: string };
+
+const matches = (account: StoredAccount, query: Query): boolean => sameId(account.clientId, query.clientId)
+  && (!query.tenant || onTenant(account, query.tenant))
+  && (!query.oid || sameId(account.oid, query.oid));
+
+/** The newest first, carrying the aliases of the entries it replaces. */
+function upsert(file: TokenFile, entry: StoredAccount): void {
+  const replaced = file.accounts.filter((a) => sameAccount(a, entry));
+  const aliases = new Set([...replaced.flatMap((a) => a.aliases), ...entry.aliases]);
+  file.accounts = [{ ...entry, aliases: [...aliases] }, ...file.accounts.filter((a) => !replaced.includes(a))];
+}
+
+const signInOf = ({ tenantId, clientId, oid, upn, obtainedAt }: StoredAccount): SignIn =>
+  ({ tenantId, clientId, oid, upn, obtainedAt });
+
+/**
+ * `--logout`. Returns what it removed so the CLI can say something true — and throws StoreUnusable
+ * rather than report a sign-out it could not make.
+ */
 export function forgetTokens(filter?: { tenantId?: string }): string[] {
   const removed: string[] = [];
   writeStore((file) => {
     file.accounts = file.accounts.filter((account) => {
-      const match = !filter?.tenantId
-        || account.tenantId === filter.tenantId
-        || account.aliases.includes(filter.tenantId.toLowerCase());
+      const match = !filter?.tenantId || onTenant(account, filter.tenantId);
       if (match) removed.push(`${account.upn} (${account.tenantId})`);
       return !match;
     });
   });
-  // Signing out of everything leaves the key protecting nothing — take it with us, rather than
-  // leaving a credential behind in the OS keystore for a file that no longer exists.
-  if (readStore().accounts.length === 0) {
-    fs.rmSync(storeFile(), { force: true });
-    dropStoreKey(storeFile());
-  }
   return [...new Set(removed)];
+}
+
+// ---------------------------------------------------------------- a sign-in made elsewhere
+//
+// A sign-in broker signs in once per client and hands the result over through `ppgraph auth`. These
+// functions, not the file, are the contract: tokens.json stays private, and every one of them
+// either did what it says or throws.
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isGuid = (value: string): boolean => GUID.test(value);
+
+const IMPORT_FIELDS = ['tenantId', 'aliases', 'clientId', 'oid', 'upn', 'refreshToken'];
+
+/**
+ * The boundary: whatever arrives is checked here, and no message ever repeats a value — one of
+ * them is a refresh token.
+ */
+function importedAccount(input: unknown): StoredAccount {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new Error('expected one JSON object');
+  }
+  const fields = Object.fromEntries(Object.entries(input));
+  const unknown = Object.keys(fields).filter((name) => !IMPORT_FIELDS.includes(name));
+  if (unknown.length > 0) throw new Error(`unknown field ${unknown.join(', ')}`);
+
+  const guid = (name: string): string => {
+    const value = fields[name];
+    if (typeof value !== 'string' || !isGuid(value)) throw new Error(`${name} must be a GUID`);
+    return value.toLowerCase();
+  };
+  const text = (name: string): string => {
+    const value = fields[name];
+    if (typeof value !== 'string' || value.trim() === '') throw new Error(`${name} must be a non-empty string`);
+    return value.trim();
+  };
+  const aliases: unknown = fields['aliases'] ?? [];
+  if (!Array.isArray(aliases) || !aliases.every((alias): alias is string => typeof alias === 'string' && alias.trim() !== '')) {
+    throw new Error('aliases must be an array of non-empty strings');
+  }
+
+  return {
+    tenantId: guid('tenantId'),
+    aliases: aliases.map((alias) => alias.trim().toLowerCase()),
+    clientId: guid('clientId'),
+    oid: guid('oid'),
+    upn: text('upn'),
+    refreshToken: text('refreshToken'),
+    obtainedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * `ppgraph auth import`: stored exactly as a sign-in made here would be. Returns only once the
+ * entry reads back from disk with the keystore's key — what the next process will do.
+ */
+export function importSignIn(input: unknown): SignIn {
+  const entry = importedAccount(input);
+  writeStore((file) => { upsert(file, entry); });
+  const saved = openStore().accounts.find((a) => sameAccount(a, entry) && a.refreshToken === entry.refreshToken);
+  if (!saved) throw new StoreUnusable(`the sign-in was written, but does not read back from ${storeFile()}`);
+  return signInOf(saved);
+}
+
+/** `ppgraph auth status`: without `oid`, the sign-in a run would use for this tenant and client. */
+export function findSignIn(query: Target): SignIn | undefined {
+  const account = openStore().accounts.find((a) => matches(a, query));
+  return account && signInOf(account);
+}
+
+/** `ppgraph auth remove`: only what matches. Nothing matching is not an error. */
+export function removeSignIns(query: Target): SignIn[] {
+  const removed: SignIn[] = [];
+  writeStore((file) => {
+    file.accounts = file.accounts.filter((account) => {
+      if (!matches(account, query)) return true;
+      removed.push(signInOf(account));
+      return false;
+    });
+  });
+  return removed;
+}
+
+/**
+ * `ppgraph auth status --refresh`: redeem the stored refresh token for one resource exactly as a
+ * run would, and nothing beyond that — no browser, no device code.
+ */
+export async function refreshSignIn(query: Target, resource: string):
+Promise<{ ok: true } | { ok: false; error: string }> {
+  const account = openStore().accounts.find((a) => matches(a, query));
+  if (!account) return { ok: false, error: 'no stored sign-in' };
+  const client: PublicClient = { id: account.clientId, label: 'the given client' };
+  const refreshed = await redeemStored(account, client, resource, query.tenant);
+  return refreshed.ok ? { ok: true } : { ok: false, error: refreshed.error };
 }
 
 /**
@@ -222,11 +458,8 @@ let ignoreStoreOnce = false;
 export const forceInteractive = (): void => { ignoreStoreOnce = true; };
 
 function findAccount(clientId: string, tenantId?: string): StoredAccount | undefined {
-  const wanted = tenantId?.toLowerCase();
-  const mine = readStore().accounts.filter((a) => a.clientId === clientId
-    && (!wanted || a.tenantId.toLowerCase() === wanted || a.aliases.includes(wanted))
+  return readStore().accounts.find((a) => matches(a, { clientId, tenant: tenantId })
     && (!settings.account || a.upn.toLowerCase() === settings.account.toLowerCase()));
-  return mine[0];
 }
 
 // ---------------------------------------------------------------- in-process caches
@@ -284,27 +517,17 @@ async function acquire(resource: string, client: PublicClient, tenantId: string 
   if (blocked) { tokenErrors.set(resource, blocked); return null; }
 
   return underLock(client.id, async (): Promise<string | null> => {
-    const authority = `https://login.microsoftonline.com/${tenantId ?? 'organizations'}`;
-    const scope = `${scopeFor(resource)} ${BASE_SCOPES}`;
-
     // 1 — silent, from a refresh token this client already has
     const skipStore = ignoreStoreOnce && client === settings.clients.primary;
     ignoreStoreOnce = false;
     const account = skipStore ? undefined : findAccount(client.id, tenantId);
     if (account) {
-      const refreshed = await redeem(authority, client, {
-        grant_type: 'refresh_token', refresh_token: account.refreshToken, scope,
-      });
+      const refreshed = await redeemStored(account, client, resource, tenantId);
       if (refreshed.ok) {
         keep(key, refreshed.token);
-        remember(client, refreshed.token, tenantId, account);
         return refreshed.token.accessToken;
       }
-      // ONLY an expired or revoked grant may cost us the refresh token. A network blip, a 429 or a
-      // 5xx must leave it alone — throwing away a working refresh token because the WLAN dropped
-      // is the worst thing this file could do.
-      if (refreshed.invalidGrant) forget(account);
-      else { tokenErrors.set(resource, refreshed.error); return null; }
+      if (!refreshed.invalidGrant) { tokenErrors.set(resource, refreshed.error); return null; }
     }
 
     if (client === settings.clients.sharePoint && settings.silentSharePoint) {
@@ -312,9 +535,16 @@ async function acquire(resource: string, client: PublicClient, tenantId: string 
       return null;
     }
 
+    if (process.env[NO_INTERACTIVE_ENV] === '1') {
+      tokenErrors.set(resource, storeProblem() ?? `no usable stored sign-in for ${client.label} (${client.id})`
+        + ` in ${tenantId ?? 'any tenant'}, and ${NO_INTERACTIVE_ENV}=1 forbids signing in here.`
+        + ' Sign in on the sign-in page, then try again');
+      return null;
+    }
+
     // 2 — interactive
     try {
-      const token = await signIn(client, authority, scope);
+      const token = await signIn(client, authorityFor(tenantId), `${scopeFor(resource)} ${BASE_SCOPES}`);
       keep(key, token);
       remember(client, token, tenantId);
       return token.accessToken;
@@ -331,8 +561,25 @@ function keep(key: string, token: Token): void {
   access.set(key, token);
 }
 
+const authorityFor = (tenantId?: string): string => `https://login.microsoftonline.com/${tenantId ?? 'organizations'}`;
+
+/** Step 1 of every acquisition, and all of `auth status --refresh`. */
+async function redeemStored(account: StoredAccount, client: PublicClient, resource: string, tenantId?: string):
+Promise<Redeemed> {
+  const refreshed = await redeem(authorityFor(tenantId), client, {
+    grant_type: 'refresh_token', refresh_token: account.refreshToken, scope: `${scopeFor(resource)} ${BASE_SCOPES}`,
+  });
+  if (refreshed.ok) remember(client, refreshed.token, tenantId, account);
+  // ONLY an expired or revoked grant may cost us the refresh token. A network blip, a 429 or a
+  // 5xx must leave it alone — throwing away a working refresh token because the WLAN dropped
+  // is the worst thing this file could do.
+  else if (refreshed.invalidGrant) forget(account);
+  return refreshed;
+}
+
 function remember(client: PublicClient, token: Token, tenantId?: string, previous?: StoredAccount): void {
-  if (!token.refreshToken) return;
+  const refreshToken = token.refreshToken;
+  if (!refreshToken) return;
   const claims = claimsOf(token.idToken) ?? {};
   const tid = claims.tid ?? previous?.tenantId ?? tenantId;
   if (!tid) return;
@@ -340,23 +587,15 @@ function remember(client: PublicClient, token: Token, tenantId?: string, previou
   const oid = claims.oid ?? previous?.oid ?? '';
   if (client === settings.clients.primary) session = { user: upn || session.user, tenantId: tid };
 
-  writeStore((file) => {
-    const alias = tenantId?.toLowerCase();
-    const existing = file.accounts.find((a) => a.clientId === client.id && a.tenantId === tid && a.oid === oid);
-    const aliases = new Set([...(existing?.aliases ?? []), ...(alias ? [alias] : [])]);
-    const entry: StoredAccount = {
-      tenantId: tid, aliases: [...aliases], clientId: client.id, oid, upn,
-      refreshToken: token.refreshToken as string, obtainedAt: new Date().toISOString(),
-    };
-    file.accounts = [entry, ...file.accounts.filter((a) => a !== existing)];
-  });
+  const alias = tenantId?.toLowerCase();
+  saveQuietly((file) => upsert(file, {
+    tenantId: tid, aliases: alias ? [alias] : [], clientId: client.id, oid, upn,
+    refreshToken, obtainedAt: new Date().toISOString(),
+  }));
 }
 
 function forget(account: StoredAccount): void {
-  writeStore((file) => {
-    file.accounts = file.accounts.filter((a) => !(a.clientId === account.clientId && a.oid === account.oid
-      && a.tenantId === account.tenantId));
-  });
+  saveQuietly((file) => { file.accounts = file.accounts.filter((a) => !sameAccount(a, account)); });
 }
 
 async function underLock<T>(clientId: string, work: () => Promise<T>): Promise<T> {
