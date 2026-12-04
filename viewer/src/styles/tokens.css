@@ -1,0 +1,173 @@
+/*
+ * Domain tokens: what a colour MEANS in ppgraph, plus the viewer's surfaces and type scale.
+ * shadcn's semantic tokens (background, primary, muted, …) live in main.css; everything here is
+ * vocabulary of the graph and its viewer.
+ *
+ * Technology colours are the key of the whole diagram: a node's colour says which product it is.
+ * The brand colour never reaches them — it is confined to the identity area.
+ *
+ * They are the products' own colours, as Microsoft's 365 trademark guidelines list them (Power
+ * Automate #0066ff, Power Apps #742774, SharePoint #038387); Dataverse has none listed and takes the
+ * green of its icon. In dark, lighter colours from the same icons keep the contrast. The rest of the
+ * values come from the UI study, where they were measured for contrast in both themes.
+ */
+:root {
+  --tech-flow: #0066ff;
+  --tech-flow-subtle: rgb(0 102 255 / 0.08);
+  --tech-app: #742774;
+  --tech-app-subtle: rgb(116 39 116 / 0.08);
+  --tech-sharepoint: #038387;
+  --tech-dataverse: #309c61;
+
+  --severity-critical: #dc2626;
+  --severity-critical-foreground: #b91c1c;
+  --severity-critical-subtle: #fef2f2;
+  --severity-critical-border: #fecaca;
+  --severity-warning: #d97706;
+  --severity-warning-foreground: #a16207;
+  --severity-warning-subtle: #fffbeb;
+  --severity-warning-border: #fde68a;
+  --severity-info: #71717a;
+  --severity-info-foreground: #52525b;
+  --severity-info-subtle: #f4f4f5;
+  --severity-info-border: #e4e4e7;
+  --success: #16a34a;
+
+  /* Edges: a write is the default stroke; a call is darker, a dimmed edge lighter. */
+  --edge: #71717a;
+  --edge-subtle: #a1a1aa;
+  --edge-call: #3f3f46;
+  /* Outline of nodes that are only hinted at: cascade ends, disabled flows. */
+  --ghost: #71717a;
+
+  --canvas: #fafafa;
+  --canvas-dot: #d9d9de;
+
+  /* Behind a modal (the command palette): dims the page without blurring it. */
+  --overlay: rgb(9 9 11 / 0.32);
+
+  /*
+   * Surfaces in shadcn's input look. The border of a card, canvas node, frame or table: --border in
+   * light, the stronger --input in dark, where --border fades into the card.
+   */
+  --surface-border: var(--border);
+  /* The fill of an outlined control (as shadcn's outline button) and of a toggle's chosen segment. */
+  --control: var(--background);
+  --segment-active: var(--background);
+  /* A scrollbar's thumb; its track stays transparent. Resolves per theme through --muted-foreground. */
+  --scrollbar: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+
+  /* Overridden by the report's branding, when there is one. */
+  --brand: var(--primary);
+  --brand-foreground: var(--primary-foreground);
+}
+
+.dark {
+  --tech-flow: #4894fe;
+  --tech-flow-subtle: rgb(72 148 254 / 0.16);
+  --tech-app: #d467b9;
+  --tech-app-subtle: rgb(212 103 185 / 0.16);
+  --tech-sharepoint: #2ccfca;
+  --tech-dataverse: #52d17c;
+
+  --severity-critical: #f87171;
+  --severity-critical-foreground: #fca5a5;
+  --severity-critical-subtle: rgb(239 68 68 / 0.12);
+  --severity-critical-border: rgb(239 68 68 / 0.38);
+  --severity-warning: #fbbf24;
+  --severity-warning-foreground: #fcd34d;
+  --severity-warning-subtle: rgb(245 158 11 / 0.1);
+  --severity-warning-border: rgb(245 158 11 / 0.36);
+  --severity-info: #a1a1aa;
+  --severity-info-foreground: #d4d4d8;
+  --severity-info-subtle: #27272a;
+  --severity-info-border: #3f3f46;
+  --success: #4ade80;
+
+  --edge: #a1a1aa;
+  --edge-subtle: #71717a;
+  --edge-call: #d4d4d8;
+  --ghost: #a1a1aa;
+
+  --canvas: #0b0b0d;
+  --canvas-dot: #26262b;
+
+  --overlay: rgb(0 0 0 / 0.55);
+
+  --surface-border: var(--input);
+  --control: color-mix(in oklab, var(--input) 30%, transparent);
+  --segment-active: var(--input);
+}
+
+@theme inline {
+  --color-tech-flow: var(--tech-flow);
+  --color-tech-flow-subtle: var(--tech-flow-subtle);
+  --color-tech-app: var(--tech-app);
+  --color-tech-app-subtle: var(--tech-app-subtle);
+  --color-tech-sharepoint: var(--tech-sharepoint);
+  --color-tech-dataverse: var(--tech-dataverse);
+
+  --color-severity-critical: var(--severity-critical);
+  --color-severity-critical-foreground: var(--severity-critical-foreground);
+  --color-severity-critical-subtle: var(--severity-critical-subtle);
+  --color-severity-critical-border: var(--severity-critical-border);
+  --color-severity-warning: var(--severity-warning);
+  --color-severity-warning-foreground: var(--severity-warning-foreground);
+  --color-severity-warning-subtle: var(--severity-warning-subtle);
+  --color-severity-warning-border: var(--severity-warning-border);
+  --color-severity-info: var(--severity-info);
+  --color-severity-info-foreground: var(--severity-info-foreground);
+  --color-severity-info-subtle: var(--severity-info-subtle);
+  --color-severity-info-border: var(--severity-info-border);
+  --color-success: var(--success);
+
+  --color-edge: var(--edge);
+  --color-edge-subtle: var(--edge-subtle);
+  --color-edge-call: var(--edge-call);
+  --color-ghost: var(--ghost);
+
+  --color-canvas: var(--canvas);
+  --color-canvas-dot: var(--canvas-dot);
+
+  --color-overlay: var(--overlay);
+
+  --color-surface-border: var(--surface-border);
+  --color-control: var(--control);
+  --color-segment-active: var(--segment-active);
+
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace;
+}
+
+/*
+ * Type scale. The mockup sets most text at 11.5, 12.5 and 13 px, between Tailwind's xs (12) and
+ * sm (14), so the viewer has its own steps around them; xs, sm and base stay Tailwind's. In rem like
+ * Tailwind's, so all text follows the reader's font size together.
+ *
+ * Only `title` carries a line height: the other steps replace sizes that never set one, and the
+ * places using them inherit or set different leadings.
+ */
+@theme {
+  /* 8.5px: letters in the smallest tile. */
+  --text-micro: 0.53125rem;
+  /* 10.5px: labels on the canvas (edge pills, counts, section captions), a condition in mono. */
+  --text-caption-xs: 0.65625rem;
+  /* 11px: a canvas node's second line, a chip's label, count pills. */
+  --text-caption-sm: 0.6875rem;
+  /* 11.5px: hints, meta lines, group headings, badges, inline code. */
+  --text-caption: 0.71875rem;
+  /* 12.5px: dense panels: inspector, chips, key-value lists, table headers. */
+  --text-body-sm: 0.78125rem;
+  /* 13px: the mockup's base size: rows, controls, tables, the breadcrumb. */
+  --text-body: 0.8125rem;
+  /* 13.5px: panel and row titles, a finding's text. */
+  --text-body-lg: 0.84375rem;
+  /* 15px: card headings, the palette's input. */
+  --text-heading: 0.9375rem;
+  /* 22px on 28px: page titles. */
+  --text-title: 1.375rem;
+  --text-title--line-height: calc(1.75 / 1.375);
+}

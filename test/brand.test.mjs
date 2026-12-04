@@ -1,9 +1,9 @@
 // The branding maths. Two things here are worth guarding: a hex parser that must reject typos
-// instead of silently colouring the header black, and the black-or-white decision for the band —
+// instead of silently colouring the mark black, and the black-or-white decision for its glyph —
 // "white on the brand colour" is the default assumption and it is wrong for every light brand.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bandContrast, dataUri, mimeFor, parseColor, readableOn } from '../dist/render/brand.js';
+import { markContrast, dataUri, mimeFor, parseColor, readableOn } from '../dist/render/brand.js';
 
 test('hex colours are normalised, typos are rejected', () => {
   assert.equal(parseColor('#0A5C9E'), '#0a5c9e');
@@ -14,7 +14,7 @@ test('hex colours are normalised, typos are rejected', () => {
   }
 });
 
-test('the header ink follows how light the colour LOOKS', () => {
+test('the ink on the brand colour follows how light the colour LOOKS', () => {
   // Ratio-maximising disagrees with the obvious answer on saturated mid-tones; these are the cases
   // that decided the rule, so they are the cases that guard it.
   const expected = {
@@ -32,7 +32,7 @@ test('the header ink follows how light the colour LOOKS', () => {
     '#999999': '#111111',   // a neutral at the same lightness as the orange, but white reads 2.85:1
   };
   for (const [color, ink] of Object.entries(expected)) {
-    assert.equal(readableOn(color), ink, `${color} (${bandContrast(color).toFixed(2)}:1)`);
+    assert.equal(readableOn(color), ink, `${color} (${markContrast(color).toFixed(2)}:1)`);
   }
 });
 
@@ -43,7 +43,7 @@ test('the ink never falls below 3:1 while the other one would have cleared it', 
         const hex = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
         const picked = readableOn(hex);
         const other = picked === '#ffffff' ? '#111111' : '#ffffff';
-        const mine = bandContrast(hex);
+        const mine = markContrast(hex);
         const theirs = contrastWith(hex, other);
         assert.ok(mine >= 3 || theirs < 3,
           `${hex}: picked ${picked} at ${mine.toFixed(2)}:1 while ${other} would have given ${theirs.toFixed(2)}:1`);

@@ -2,19 +2,13 @@
 //
 //   1. a catalogue drifting out of step with the reference one — a missing key still compiles when
 //      it is reached through a computed MessageKey, and a changed placeholder never fails to compile
-//   2. the viewer's COPY of `format` drifting from the real one. The viewer is inlined as a classic
-//      script and cannot import, so the duplication is unavoidable; what is avoidable is not
-//      noticing when the two stop agreeing.
+//   2. the generated page losing its language or its data on the way into the viewer's HTML
 //
 // Runs against dist/, so `pnpm test` builds first.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { DEFAULT_LOCALE, LOCALES, format, isPlural, localeName, messagesFor } from '../dist/index.js';
 
-const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const REFERENCE = 'de';
 
 const placeholders = (value) => new Set([...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]));
@@ -71,67 +65,34 @@ test('a pipe without {count} is table syntax, not a plural', () => {
   assert.equal(format('| A | B |', { count: 1 }, 'de'), '| A | B |');
 });
 
-/**
- * Lifts the viewer's `format` out of the COMPILED viewer — types are erased there, so the extracted
- * text is plain JS. `i18n` is the only free name it closes over, which is what makes it liftable.
- */
-function viewerFormat() {
-  const source = fs.readFileSync(path.join(ROOT, 'dist/viewer/viewer.js'), 'utf8');
-  const start = source.indexOf('const t = (key, params = {}) => {');
-  assert.notEqual(start, -1, 'the viewer no longer declares `const t = (key, params = {}) => {` — update this test');
-  const end = source.indexOf('\n    };', start);
-  assert.notEqual(end, -1, 'could not find the end of the viewer translator');
-
-  const body = source.slice(start + 'const t = '.length, end + '\n    }'.length);
-  const make = new Function('i18n', `return ${body};`);
-  return (locale, messages) => make({ locale, messages });
-}
-
-test('the viewer translator agrees with the exported one', () => {
-  const build = viewerFormat();
-  const cases = [
-    ['countLists', { count: 0 }], ['countLists', { count: 1 }], ['countLists', { count: 2 }],
-    ['uiEntries', { count: 1 }], ['uiEntries', { count: 11 }],
-    ['uiWritesBack', { count: 1 }], ['uiFocusWritesBack', { count: 3 }],
-    ['uiUnguardedBanner', { count: 1 }], ['uiUnguardedBanner', { count: 7 }],
-    ['uiSolutionIs', { solution: 'Field Service' }],
-    ['uiConnectors', { connectors: 'sharepointonline, office365' }],
-    ['uiSameInstanceIn', { count: 1 }], ['uiSameInstanceIn', { count: 4 }],
-    ['uiGroupShared', { count: 2 }],
-    // count missing on a plural value → plural; unknown placeholder stays literal
-    ['countFlows', {}], ['uiSolutionIs', {}],
-  ];
-
-  for (const locale of LOCALES) {
-    const messages = messagesFor(locale);
-    const t = build(locale, messages);
-    for (const [key, params] of cases) {
-      assert.equal(t(key, params), format(messages[key], params, locale), `${locale}.${key} ${JSON.stringify(params)}`);
-    }
-    // An unknown key must not throw on either side — the viewer sees whatever the file carries.
-    assert.equal(t('nope', {}), 'nope');
-  }
-});
-
-test('the generated page carries the catalogue it was rendered with', async () => {
+// The viewer reads its wording from its own bundle and its data from one JSON element. What the page
+// must get right is the language it says it is in, and data that arrives unchanged — including text
+// that would end a <script> element early or that String.replace would expand.
+test('the generated page carries its language and the report unchanged', async () => {
   const { renderHtml, translator } = await import('../dist/index.js');
-  const graph = {
-    schemaVersion: 1,
-    generatedAt: '2026-08-13T09:00:00.000Z',
-    tenant: 'contoso',
-    environment: { name: 'PROD', environmentId: 'Default-0000', dataverseUrl: null },
-    sources: [], nodes: [], edges: [], warnings: [], selfTriggers: [], cascades: {}, sharedSources: [],
-  };
+  const tricky = "Flow </script><!--<script> $& $' end";
 
   for (const locale of LOCALES) {
-    const html = renderHtml(graph, translator(locale));
+    const graph = {
+      schemaVersion: 2,
+      generatedAt: '2026-08-13T09:00:00.000Z',
+      locale,
+      tenant: 'contoso',
+      environment: { name: tricky, environmentId: 'Default-0000', dataverseUrl: null },
+      sources: [], nodes: [], edges: [], warnings: [], selfTriggers: [], cascades: {}, sharedSources: [],
+    };
+    const brand = { title: 'Contoso AG', color: '#0a5c9e' };
+    const html = renderHtml(graph, translator(locale), brand);
+
     assert.match(html, new RegExp(`<html lang="${locale}"`), `${locale}: wrong lang attribute`);
-    const embedded = /<script id="graph-i18n" type="application\/json">(.*?)<\/script>/s.exec(html);
-    assert.ok(embedded, `${locale}: no embedded catalogue`);
-    const parsed = JSON.parse(embedded[1]);
-    assert.equal(parsed.locale, locale);
-    assert.deepEqual(parsed.messages, messagesFor(locale));
-    // Nothing in the page may close a script tag early.
-    assert.doesNotMatch(embedded[1], /<\/script/i);
+    assert.match(html, /<title>Contoso AG — /, `${locale}: the brand does not lead the title`);
+    const embedded = /<script id="ppgraph-payload" type="application\/json">(.*?)<\/script>/s.exec(html);
+    assert.ok(embedded, `${locale}: no embedded report`);
+    assert.doesNotMatch(embedded[1], /<\/script|<!--/i, `${locale}: the data escapes its element`);
+    assert.deepEqual(JSON.parse(embedded[1]), { graph, brand });
+
+    // Unbranded, the environment's name is in the title: escaped, and not expanded by replace().
+    const title = /<title>(.*?)<\/title>/s.exec(renderHtml(graph, translator(locale)))?.[1] ?? '';
+    assert.ok(title.includes("Flow &lt;/script&gt;&lt;!--&lt;script&gt; $&amp; $&#39; end"), `${locale}: ${title}`);
   }
 });

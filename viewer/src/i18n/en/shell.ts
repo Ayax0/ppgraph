@@ -1,0 +1,27 @@
+import type { shell as reference } from "../de/shell";
+
+export const shell: Record<keyof typeof reference, string> = {
+  shellNavigation: "Navigation",
+  shellGroupView: "View",
+  shellGroupSolutions: "Solutions",
+  shellFindings: "Findings",
+  shellRelations: "Relations",
+  shellImpact: "Impact analysis",
+  shellDependencies: "Dependencies",
+  shellEnvironment: "{tenant} · {environment}",
+  shellScope: "Solution {solutions}",
+  shellBreadcrumb: "Path",
+  shellBack: "Back",
+  shellForward: "Forward",
+  shellKeyCtrl: "Ctrl",
+  shellSidebarExpand: "Expand sidebar",
+  shellSidebarCollapse: "Collapse sidebar",
+  shellSourcesAllRead: "All {count} sources read",
+  shellSourcesSomeRead: "{ok} of {count} sources read",
+  shellGeneratedAt: "As of {date}",
+  shellTheme: "Colour scheme",
+  shellThemeIs: "Colour scheme: {mode}",
+  shellThemeLight: "Light",
+  shellThemeDark: "Dark",
+  shellThemeAuto: "System",
+};

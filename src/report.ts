@@ -11,10 +11,9 @@ import { materialize } from './graph/materialize.js';
 import { renderMarkdown } from './render/markdown.js';
 import { renderHtml } from './render/html.js';
 import { DEFAULT_LOCALE, msg, translator } from './i18n/index.js';
-import { LOGO_LIMIT, bandContrast, dataUri, mimeFor, readableOn } from './render/brand.js';
-import type { Branding } from './render/brand.js';
+import { LOGO_LIMIT, markContrast, dataUri, mimeFor, readableOn } from './render/brand.js';
 import type { Phrase } from './i18n/index.js';
-import type { CollectContext, Graph, ListIndex, NodeType, RunConfig } from './types.js';
+import type { Branding, CollectContext, Graph, ListIndex, NodeType, RunConfig } from './types.js';
 
 /**
  * The parts of a caller's options that change the OUTPUT. The last four are needed only by the
@@ -255,14 +254,8 @@ async function resolveBranding(options: ReportOptions, hooks: ReportHooks): Prom
   if (options.brandColor) {
     brand.color = options.brandColor;
     brand.onColor = readableOn(options.brandColor);
-    const ratio = bandContrast(options.brandColor);
-    hooks.step(`Brand colour ${options.brandColor}, header text ${brand.onColor} (${ratio.toFixed(1)}:1)`);
-    // 3:1 is WCAG's floor for large text, which the band title is. Below it the header is not
-    // readable at all and the brand colour needs to move, so it is worth interrupting for.
-    if (ratio < 3) {
-      hooks.warn(`Brand colour ${options.brandColor} carries its header at only ${ratio.toFixed(1)}:1 `
-        + '— pick a darker or lighter colour');
-    }
+    const ratio = markContrast(options.brandColor);
+    hooks.step(`Brand colour ${options.brandColor}, glyph ${brand.onColor} on it (${ratio.toFixed(1)}:1)`);
   }
 
   if (!options.brandLogo) return brand;

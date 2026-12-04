@@ -1,0 +1,36 @@
+/*
+ * xyflow's base styles, in the components layer so Tailwind utilities still win over them. Its own
+ * `@layer xyflow` becomes a sublayer of `components`.
+ */
+@import "@xyflow/vue/dist/base.css" layer(components);
+
+/* The one place xyflow's variables are mapped to our tokens. */
+@layer components {
+  .vue-flow {
+    --xy-background-color: var(--canvas);
+    --xy-background-pattern-dots-color: var(--canvas-dot);
+    --xy-edge-stroke: var(--edge);
+    --xy-attribution-background-color: transparent;
+    --xy-handle-background-color: transparent;
+    --xy-minimap-background-color: var(--background);
+    --xy-minimap-mask-background-color: transparent;
+    --xy-minimap-mask-stroke-color: color-mix(in oklab, var(--foreground) 55%, transparent);
+    --xy-minimap-node-background-color: var(--muted);
+    --xy-minimap-node-stroke-color: var(--border);
+    --xy-minimap-node-stroke-width: 1;
+  }
+
+  .vue-flow__attribution a {
+    color: var(--muted-foreground);
+  }
+
+  /* GraphCanvas sets data-moving while the view pans or zooms. */
+  [data-moving] .vue-flow__viewport {
+    will-change: transform;
+  }
+
+  /* Node outlines in screen pixels, however far the mini map is scaled down. */
+  .vue-flow__minimap-node {
+    vector-effect: non-scaling-stroke;
+  }
+}

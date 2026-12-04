@@ -1,24 +1,3 @@
-/**
- * Branding for the HTML report: a logo, a title, and one accent colour.
- *
- * ⚠ **The accent never touches a mark.** The four product colours are the technology key — blue is
- * Power Automate, purple Power Apps, teal SharePoint, green Dataverse — and a customer's brand
- * colour landing on a node or an edge would make the legend a lie. So it is confined to chrome that
- * carries no meaning: the header band and the focus ring. That is also why an unbranded report looks
- * exactly as before rather than "the same with a different palette".
- */
-
-export interface Branding {
-  /** Shown large in the band; the generic title drops to the subtitle beneath it. */
-  title?: string;
-  /** Already a `data:` URI — the page has to stay openable with no network. */
-  logo?: string;
-  /** `#rrggbb`. */
-  color?: string;
-  /** Black or white, whichever is legible on `color`. Computed, never guessed. */
-  onColor?: string;
-}
-
 const HEX = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /** `#abc` / `abc123` / `#ABC123` → `#abc123`. Throws on anything else, so a typo is not silent. */
@@ -50,17 +29,17 @@ function perceivedLightness(hex: string): number {
   return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
 }
 
-/** The two inks the band can wear. Near-black rather than pure black, which reads harsh on colour. */
+/** The two inks the mark's glyph can wear. Near-black rather than pure black, harsh on colour. */
 const LIGHT_INK = '#ffffff';
 const DARK_INK = '#111111';
 
 /** Above this the colour READS light and wants dark text. Measured, see readableOn. */
 const LIGHT_ENOUGH = 0.72;
-/** WCAG's floor for large text, which the band title is. */
+/** WCAG's floor for large text and for graphics such as the mark's glyph. */
 const LARGE_TEXT = 3;
 
 /**
- * The text colour for the band: perceived lightness decides, contrast has the veto.
+ * The ink on the brand colour: perceived lightness decides, contrast has the veto.
  *
  * Maximising the contrast ratio alone gets saturated mid-tones wrong. A saturated orange #ea6212 carries
  * dark text at 5.6:1 and white at 3.4:1, so "highest ratio" says dark — but the colour reads as a
@@ -81,8 +60,11 @@ export function readableOn(color: string): string {
     : other;
 }
 
-/** How legible the band ended up, so the caller can say so rather than ship something unreadable. */
-export function bandContrast(color: string): number {
+/**
+ * How legible the glyph ended up, for the build log. Never below 3:1: the two inks' contrasts with
+ * any colour multiply to about 18.9, so the better one always clears 4.3:1.
+ */
+export function markContrast(color: string): number {
   return contrast(luminance(color), luminance(readableOn(color)));
 }
 

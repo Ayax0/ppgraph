@@ -71,10 +71,12 @@ OUTPUT
   --no-color                  disable colour
 
 BRANDING                      all optional; without them the report looks as it always has
-  --brand-title <text>        shown large in the report's header band
-  --brand-logo <path|url>     image for that band; inlined, so the file stays self-contained
-  --brand-color <#rrggbb>     the band's colour, and what focus rings pick up. Deliberately NOT
-                              applied to nodes or edges — those four colours are the technology key
+  --brand-title <text>        the report's name, in the side bar, the top bar and the browser tab
+  --brand-logo <path|url>     replaces ppgraph's mark in the side bar and is the tab's icon;
+                              inlined, so the file stays self-contained
+  --brand-color <#rrggbb>     a thin band along the top, and the mark's tile when there is no logo.
+                              Deliberately NOT applied to nodes or edges — their colours are the
+                              products' own
 
 OTHER
   --list-environments         list the environments this account can see, then exit

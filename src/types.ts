@@ -361,6 +361,26 @@ export interface SharedSource {
   usedBy: UsedBySolution[];
 }
 
+/**
+ * Branding for the HTML report: a logo, a title, and one accent colour.
+ *
+ * ⚠ **The accent never touches a node or an edge.** The four product colours are the technology
+ * key — blue is Power Automate, purple Power Apps, teal SharePoint, green Dataverse — and a
+ * customer's brand colour landing on a node or an edge would make the legend a lie. So it is
+ * confined to chrome that carries no meaning: the band along the top and the app mark. That is also
+ * why an unbranded report looks exactly as before rather than "the same with a different palette".
+ */
+export interface Branding {
+  /** Names the report (side bar, top bar, tab); the generic title becomes the subtitle. */
+  title?: string;
+  /** Already a `data:` URI — the page has to stay openable with no network. */
+  logo?: string;
+  /** `#rrggbb`. */
+  color?: string;
+  /** Black or white, whichever is legible on `color`. Computed, never guessed. */
+  onColor?: string;
+}
+
 export interface GraphEnvironment {
   name?: string;
   environmentId: string;
