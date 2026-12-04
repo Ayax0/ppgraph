@@ -71,19 +71,27 @@ Your agent can now ask questions instead of reading files:
 
 ## What it looks like
 
-Select any list and the report answers the question directly: which flows a write starts, which of
-them write back, and what that sets off in turn.
+Select any list and ask what happens when you write to it: which flows a create, update or delete
+starts, under which conditions, which of them write back, and what that sets off in turn.
 
-<img src="examples/screenshot-impact.png" width="820" alt="One list in isolation: the flows it triggers, what writes to it, and the follow-on triggers of a write">
+<img src="examples/screenshot-impact.png" width="820" alt="Impact analysis of one list: the flows an update starts, stage by stage, with a summary beside them">
 
 <table>
 <tr>
-<td><a href="examples/screenshot-overview.png"><img src="examples/screenshot-overview.png" width="400" alt="The whole environment, one frame per solution"></a></td>
-<td><a href="examples/screenshot-solution.png"><img src="examples/screenshot-solution.png" width="400" alt="One solution up close, with its flows, lists and apps"></a></td>
+<td><a href="examples/screenshot-overview.png"><img src="examples/screenshot-overview.png" width="400" alt="The whole environment, one frame per solution, its apps, flows and lists as coloured bars"></a></td>
+<td><a href="examples/screenshot-solution.png"><img src="examples/screenshot-solution.png" width="400" alt="One solution up close: its apps, flows and lists by site, with names and arrows"></a></td>
 </tr>
 <tr>
 <td>The whole environment — one frame per solution</td>
-<td>One solution up close</td>
+<td>One solution up close — names and arrows appear as you zoom in</td>
+</tr>
+<tr>
+<td><a href="examples/screenshot-dependencies.png"><img src="examples/screenshot-dependencies.png" width="400" alt="Everything that refers to one list, grouped by solution"></a></td>
+<td><a href="examples/screenshot-findings.png"><img src="examples/screenshot-findings.png" width="400" alt="Findings by severity, with the facts behind the selected one and a remedy"></a></td>
+</tr>
+<tr>
+<td>What breaks if you rename a list — everything that refers to it</td>
+<td>Findings by severity, each with its facts and a remedy</td>
 </tr>
 </table>
 
@@ -176,9 +184,9 @@ Nothing is required — anything you leave out is discovered or asked for.
 
 | Option | |
 |---|---|
-| `--brand-title <text>` | shown in the report's header band |
-| `--brand-logo <path\|url>` | image for that band; inlined, so the file stays self-contained |
-| `--brand-color <#rrggbb>` | the band colour. Not applied to nodes — those colours are the technology key |
+| `--brand-title <text>` | the report's name, in the side bar, the top bar and the browser tab |
+| `--brand-logo <path\|url>` | replaces ppgraph's mark in the side bar and is the tab's icon; inlined, so the file stays self-contained |
+| `--brand-color <#rrggbb>` | a thin band along the top, and the mark's tile when there is no logo. Not applied to nodes — their colours are the products' own |
 
 **Sign-in**
 
@@ -241,9 +249,21 @@ ignore the keystore even where there is one.
 
 ## Reading a report
 
-The diagram is meant to be self-explanatory: each frame is one solution, the colour is the
-technology — cloud flows blue, canvas apps purple, SharePoint teal, Dataverse green — and the filter
-at the top reduces everything to one solution. Click anything to see what it deals with.
+`graph.html` is a single file: open it in any browser, offline. The side bar holds the views and
+the solutions.
+
+- **Diagram** — the whole environment, one frame per solution. Zoomed out, each solution is a tile;
+  closer in, its apps, flows and lists appear as coloured bars; closer still, with names and arrows.
+  Every type carries its product's own icon and colour: Power Automate blue, Power Apps purple,
+  SharePoint teal, Dataverse green. **Legend** explains each line and mark, **Environment** shows
+  what was read and where to start.
+- **Click anything** to see what it deals with, and to ask about it: *What happens when I write
+  here?* (the impact analysis, stage by stage, per create, update or delete), *What breaks if I
+  rename this?* (everything that refers to it), *Why does this flow run?*
+- **Findings** — what is already broken or about to break, most severe first.
+- **Relations** — every relation as a table, to search, filter and sort.
+- **Search** (Ctrl K, ⌘K on a Mac) finds anything by name; **Filter** narrows what the diagram and
+  the relations table show. Each view is in the address, so back and forward work as on any web page.
 
 **If you read the files instead of asking the tools**, they are four sizes rather than four views:
 `graph-index.md` is the entry point and is meant to be read whole; `graph.md` and
@@ -260,3 +280,7 @@ If you build on it and pass your work on — including by running a modified ver
 service — that work has to be free software too.
 
 Copyright (C) 2026 Simon Gander
+
+Microsoft, SharePoint, Power Apps, Power Automate and Dataverse are trademarks of the Microsoft
+group of companies. The product icons in the report are Microsoft's, used under Microsoft's terms
+(see [viewer/src/assets/brand](viewer/src/assets/brand/README.md)); the AGPL does not cover them.
