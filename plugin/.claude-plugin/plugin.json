@@ -1,6 +1,6 @@
 {
   "name": "ppgraph",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "What triggers what in a Power Platform environment: the ppgraph MCP server, pinned to this version, and the skill that says when to ask it, when a report is out of date and how to build one.",
   "author": {
     "name": "Ayax0",
